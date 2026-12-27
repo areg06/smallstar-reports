@@ -30,7 +30,23 @@ export function mergeSnapshots(base,patch){
  const offset=sales.length
  for(const sale of patch.sales)sales.push(sale)
  for(const row of patch.lines){const n=row.slice();n[0]+=offset;lines.push(n)}
- return {...patch,sales,lines}
+ const combined={...patch,sales,lines}
+ if(patch.orderSource==='base'){
+  // SELL has no receiving headers. Keep the last full receiving ledger,
+  // mapping keys again because Access does not guarantee a stable row order.
+  const vendors=new Map()
+  patch.suppliers.forEach(([name],i)=>vendors.set(name,vendors.has(name)?-1:i))
+  combined.orders=base.orders.map(([id,t,k,...rest])=>
+    [id,t,vendors.get(base.suppliers[k]?.[0])??-1,...rest])
+  combined.incoming=base.incoming.map(row=>{
+   const product=mapped[row[1]]
+   if(product===undefined)throw Error('Missing receiving item')
+   if(product===row[1])return row
+   const next=row.slice();next[1]=product;return next
+  })
+  combined.ordersAsOf=base.asOf
+ }
+ return combined
 }
 export async function unpack(file){
  if(!file||file.size>100*1024*1024)throw Error('Size')
@@ -48,7 +64,8 @@ export async function unpack(file){
  if(raw.demo!==false)throw Error('Expected private snapshot')
  return checkData(raw)
 }
-export function connection(fragment,onData,onStatus){
+export function connection(fragment,onData,onStatus,loopback=false){
+ if(loopback&&location.hostname!=='127.0.0.1')throw Error('Invalid local endpoint')
  // No key or bearer credential is persisted, and the original fragment is
  // removed from browser history by the caller before the first request.
  const [host,token,encoded,...other]=fragment.split('~')
@@ -60,8 +77,9 @@ export function connection(fragment,onData,onStatus){
  async function get(path){
   const abort=new AbortController(),timeout=setTimeout(()=>abort.abort(),60000)
   try{
-   const response=await fetch('https://'+host+'/'+path,{credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',
-    headers:{Authorization:'Bearer '+token},signal:abort.signal})
+   const url=loopback?'./cloud/'+path:'https://'+host+'/'+path
+   const response=await fetch(url,{credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',
+    headers:loopback?{'X-SmallStar':'1'}:{Authorization:'Bearer '+token},signal:abort.signal})
    if(!response.ok)throw Error('Unavailable')
    if(path==='status')return await response.json()
    const packet=new Uint8Array(await response.arrayBuffer())

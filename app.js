@@ -1,12 +1,13 @@
 import {connection,unpack} from './live.js'
-import {demo} from './demo.js'
 import {icon} from './icons.js'
 import {checkData,indexData,period,report,days,add,list,ymd,avg,supplier} from './reports.js'
 import {cards,charts,drawDonut,plot,esc,num,money,date,show} from './chart.js'
 
 const $=s=>document.querySelector(s)
 const local=location.hostname==='127.0.0.1'&&location.hash==='#snapshot'
-let online,health
+let online,health,visit=0
+let linkFragment=local?'':location.hash
+if(linkFragment)history.replaceState(null,'',location.pathname)
 let ix,ctx,view=list[0],data,visible=[],page=0,sort=-1,dir=1,query='',pending=false,timer,blob
 const size=35
 const fmtTime=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Yerevan',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
@@ -40,15 +41,48 @@ function dialog(name,html,wide=false){
  $('#close').onclick=()=>el.close()
  el.onclick=e=>{if(e.target===el&&!(e.clientX>el.getBoundingClientRect().left&&e.clientX<el.getBoundingClientRect().right&&e.clientY>el.getBoundingClientRect().top&&e.clientY<el.getBoundingClientRect().bottom))el.close()}
 }
+function screen(welcome){
+ $('#welcome').hidden=!welcome
+ $('#dashboard').hidden=$('#side').hidden=welcome
+}
+function welcome(message=''){
+ visit++
+ online?.stop()
+ online=health=ix=ctx=data=blob=undefined
+ visible=[];query='';view=list[0];page=0;sort=-1;dir=1
+ $('#modal').close();$('#modal').replaceChildren();$('#fresh').hidden=true
+ for(const id of ['output','fresh','footnote','period','links','source','status'])$('#'+id).replaceChildren()
+ $('#find').value=$('#file').value=''
+ $('#bad-link').hidden=!message
+ $('#bad-link').textContent=message
+ $('#notice').hidden=true
+ $('#exit').hidden=true
+ $('#refresh').disabled=false
+ $('#open').hidden=false
+ $('#open').onclick=()=>$('#file').click()
+ document.title='SmallStar · Հաշվետվություններ'
+ toggle(false);screen(true);window.scrollTo(0,0)
+}
+async function example(){
+ if(pending||online||local)return
+ const currentVisit=visit
+ pending=true
+ $('#try-demo').disabled=$('#welcome-file').disabled=true
+ try{
+  const {demo}=await import('./demo.js')
+  if(currentVisit===visit)install(checkData(demo()))
+ }catch{notify('Չհաջողվեց բացել օրինակը։ Կրկին փորձեք։')}
+ finally{$('#try-demo').disabled=$('#welcome-file').disabled=pending=false}
+}
 function sourceInfo(){
  if(online)return liveInfo()
  dialog('Տվյալների աղբյուր',`<p>${ix.d.demo?'Փորձնական տվյալները հորինված են։':local?'Բացված է վաճառքի ծրագրի տեղային պատճենը։ «Թարմացնել» կոճակը նոր պատճեն է կարդում խանութի ցանցից։':'Բացված է այս սարքից ընտրված պատճենը։'}<br>${stamp()} · ${num(ix.d.sales.length)} կտրոն</p>
  <p>Հաշվետվությունները մշակվում են այս ներդիրում։ Ֆայլը GitHub չի ուղարկվում։ Պատճենը գաղտնագրված չէ։ Պահեք այն ապահով տեղում։</p>
  <p>${local?'Այլ սարքում դիտելու համար պահեք պատճենը և բացեք այն SmallStar Reports կայքում։':'Ընտրեք SmallStar Reports ծրագրից պահված .ssrep ֆայլը։ Ներդիրը վերաբացելիս կրկին ընտրեք ֆայլը։'}</p>
  <div class="dialog-actions"><button class="btn" data-go="sources">Տվյալների ստուգում</button>
- ${local?'<button class="btn primary" id="savepack">Պահել պատճենը</button>':'<button class="btn primary" id="pick">Բացել ֆայլը</button>'}${!local&&!ix.d.demo?'<button class="btn" id="forget">Փակել տվյալները</button>':''}</div>`)
+ ${local?'<button class="btn primary" id="savepack">Պահել պատճենը</button>':'<button class="btn primary" id="pick">Բացել ֆայլը</button>'}${!local?'<button class="btn" id="forget">Փակել տվյալները</button>':''}</div>`)
  if($('#pick'))$('#pick').onclick=()=>{$('#modal').close();$('#file').click()}
- if($('#forget'))$('#forget').onclick=()=>{$('#modal').close();install(demo())}
+ if($('#forget'))$('#forget').onclick=()=>welcome()
  if($('#savepack'))$('#savepack').onclick=()=>download(blob,'SmallStar-'+ix.last+'.ssrep')
 }
 function choose(start,end){
@@ -58,19 +92,32 @@ function choose(start,end){
  render()
 }
 function periodBar(){
- if(view.snapshot){$('#period').innerHTML=`<div class="asof">${icon('clock',16)}Պատճենի պահի դրությամբ · ${stamp()}</div>`;return}
+ if(view.snapshot){$('#period').replaceChildren();return}
  const end=ix.last
  const presets=[['Այսօր',end],['7 օր',add(end,-6)],['30 օր',add(end,-29)],['Այս ամիս',end.slice(0,8)+'01']]
- if(ymd(new Date())!==end)presets[0][0]='Վերջին օր'
+ if(ymd(new Date())!==end){presets[0][0]='Վերջին օր';presets[3][0]='Վերջին ամիս'}
  $('#period').innerHTML=`<div class="presets">${presets.map(([k,s])=>`<button data-start="${s}" aria-pressed="${ctx.start===s&&ctx.end===end}">${k}</button>`).join('')}</div>
- <button class="btn" id="calendar">${icon('cal',16)} ${date(ctx.start)} – ${date(ctx.end)} ${icon('down',15)}</button>`
+ <button class="btn" id="calendar" aria-label="Ընտրված ժամանակահատված՝ ${date(ctx.start)} – ${date(ctx.end)}">${icon('cal',16)} ${date(ctx.start)} – ${date(ctx.end)} ${icon('down',15)}</button>`
  $('#calendar').onclick=()=>{
   dialog('Ժամանակահատված',`<div class="dates"><label>Սկիզբ<input type="date" id="start" required value="${ctx.start}"></label><label>Ավարտ<input type="date" id="end" required value="${ctx.end}"></label></div>
   <div class="dialog-actions"><button class="btn" data-start="${ix.first}">Ամբողջը</button><button class="btn" data-start="${end.slice(0,4)}-01-01">Այս տարի</button><button class="btn primary" id="apply">Կիրառել</button></div>`)
   $('#apply').onclick=()=>choose($('#start').value,$('#end').value)
  }
 }
-const noteText=()=>online?'Առցանց պատճեն':ix.d.demo?'Փորձնական տվյալներ':'Տեղային պատճեն'
+const noteText=()=>online?'Անձնական առցանց կապ':ix.d.demo?'Փորձնական տվյալներ':'Տեղային պատճեն'
+function freshness(){
+ const line=$('#fresh')
+ const connected=!!(health?.hot&&health?.ping&&Date.now()-health.ping<300000)
+ const stale=!!online&&!connected
+ const label=ix.d.demo?'Օրինակի բոլոր թվերը հորինված են։':online?'Առցանց տվյալներ':'Տեղային պատճեն'
+ const asOf=ix.d.demo?'':(stale?' · Տվյալները կարող են հնացած լինել։ ':' · ')+'Վերջին պատճենը՝ '+stamp()+' (Երևան)'
+ line.hidden=false
+ line.className=ix.d.demo?'sample':stale?'stale':''
+ const historical=ix.d.ordersAsOf&&['turn','orders','supply','received','money','sources'].includes(view.id)
+ const orderInfo=historical?' · Մուտքերի պատճենը՝ '+date(ymd(new Date(ix.d.ordersAsOf))):''
+ const range=view.snapshot?'':`<span>Ընտրված օրերը՝ <b>${date(ctx.start)} – ${date(ctx.end)}</b></span>`
+ line.innerHTML=`<span>${icon(ix.d.demo?'info':'clock',15)}<span><b>${label}</b>${asOf}${orderInfo}</span></span>${range}`
+}
 function install(d,file){
  const index=indexData(d)
  const keep=!!(online&&ix)
@@ -80,17 +127,20 @@ function install(d,file){
  const next=period(index,start,end)
  const saved=keep?{query,page,sort,dir,y:scrollY,focus:document.activeElement.id,left:$('#sheet')?.scrollLeft,metric:$('#metric')?.value}:null
  ix=index;ctx=next;blob=file;if(!keep)view=list[0]
+ screen(false)
+ $('#exit').hidden=local
  $('#status').classList.toggle('private',!d.demo)
  $('#status').innerHTML=`<i></i>${noteText()}`
  $('#source').innerHTML=`<button id="sourceBtn">${icon('database',19)}<span>${noteText()}<small>${stamp()}</small></span>${icon('info',15)}</button>`
  $('#sourceBtn').onclick=sourceInfo
- $('#open').hidden=!!online;$('#refresh').hidden=!(local||online)
+ $('#open').hidden=!!online&&!local;$('#refresh').hidden=!(local||online)
  if(local){
   $('#open').className='btn'
   $('#open').innerHTML=icon('refresh',16)+'<span>Միացնել</span>'
+  $('#open').setAttribute('aria-label','Միացնել')
   $('#open').onclick=pair
  }
- if(!keep)$('#find').value=''
+ if(!keep){$('#find').value='';window.scrollTo(0,0)}
  render()
  if(keep){
   if(view.id!=='home'){
@@ -104,8 +154,9 @@ function install(d,file){
 }
 async function openFile(file,renew=false){
  if(pending)return
+ const currentVisit=visit
  pending=true
- $('#refresh').disabled=$('#open').disabled=true
+ $('#try-demo').disabled=$('#welcome-file').disabled=$('#exit').disabled=$('#refresh').disabled=$('#open').disabled=true
  notify(renew?'Տվյալները թարմացվում են… Պատուհանը բաց պահեք։':'Պատճենը բացվում է…',true)
  try{
   if(local){
@@ -114,14 +165,16 @@ async function openFile(file,renew=false){
    file=await r.blob()
   }
   const raw=await unpack(file)
+  if(currentVisit!==visit)return
   install(raw,file)
   notify(renew?'Պատճենը թարմացվեց։':'Բացվեց տեղային պատճենը։')
  }catch{
+  if(currentVisit!==visit)return
   const message=local?'Կապը չհաջողվեց։ Ստուգեք խանութի ցանցը և նորից բացեք SmallStar Reports-ը։':'Չհաջողվեց բացել ֆայլը։ Ընտրեք վավեր .ssrep պատճեն։'
   notify(message)
   if(!ix)$('#output').innerHTML=`<div class="blank">${message}</div>`
  }finally{
-  $('#refresh').disabled=$('#open').disabled=pending=false;$('#file').value=''
+  $('#try-demo').disabled=$('#welcome-file').disabled=$('#exit').disabled=$('#refresh').disabled=$('#open').disabled=pending=false;$('#file').value=''
  }
 }
 function go(id){
@@ -145,9 +198,9 @@ function render(){
  $('#crumb').textContent=view.group
  $('#title').textContent=view.name
  document.title=view.name+' · SmallStar'
- nav();periodBar()
+ nav();periodBar();freshness()
  data=report(ctx,view.id);visible=data.rows
- $('#download').disabled=!visible.length
+ $('#print').disabled=false;$('#download').disabled=!visible.length
  $('#footnote').textContent=noteText()+' · '+stamp()+'  /  '+data.note
  if(view.id==='home'){
   $('#output').innerHTML=cards(ctx)+charts()+top()
@@ -241,6 +294,9 @@ function toggle(state){
 }
 for(const el of document.querySelectorAll('[data-icon]'))el.innerHTML=icon(el.dataset.icon)
 $('#shut').innerHTML=icon('close')
+$('#welcome-file').onclick=()=>$('#file').click()
+$('#try-demo').onclick=example
+$('#exit').onclick=()=>welcome()
 $('#menu').onclick=()=>toggle(true)
 $('#shut').onclick=$('#shade').onclick=()=>toggle(false)
 $('#find').oninput=nav
@@ -267,7 +323,7 @@ document.addEventListener('click',e=>{
  if(x.row!==undefined)drill(visible[+x.row])
 })
 document.addEventListener('keydown',e=>{
- if($('#modal').open)return
+ if(!ix||$('#modal').open)return
  if(e.key==='Escape')toggle(false)
  if(e.key==='/'&&!e.target.matches('input,select')){
   e.preventDefault()
@@ -275,9 +331,9 @@ document.addEventListener('keydown',e=>{
   $('#find').focus()
  }
 })
-if(!local&&!location.hash.startsWith('#live=')){
+if(!local){
  document.addEventListener('dragover',e=>e.preventDefault())
- document.addEventListener('drop',e=>{e.preventDefault();if(e.dataTransfer.files[0])openFile(e.dataTransfer.files[0])})
+ document.addEventListener('drop',e=>{e.preventDefault();if(!online&&e.dataTransfer.files[0])openFile(e.dataTransfer.files[0])})
 }
 let resize
 window.addEventListener('resize',()=>{clearTimeout(resize);resize=setTimeout(()=>{if(ctx&&view.id==='home')plot(ctx)},100)})
@@ -287,41 +343,66 @@ function liveInfo(){
  <p>Ծրագիրը ստուգում է փոփոխություններն ամեն րոպե։ Այս էջը բացելիս տվյալները վերծանվում են ձեր սարքում։ Մի փոխանցեք անձնական հղումը կամ QR կոդը։</p>
  <p>Վերաբացելու համար օգտագործեք ձեր անձնական հղումը կամ կրկին սկանավորեք QR կոդը։</p>
  <div class="dialog-actions"><button class="btn" data-go="sources">Տվյալների ստուգում</button><button class="btn" id="leave">Անջատել</button></div>`)
- $('#leave').onclick=()=>{online.stop();location.replace(location.pathname)}
+ if(local)$('#leave').textContent='Բացել տեղային պատճենը'
+ $('#leave').onclick=()=>local?cachedCopy():welcome()
 }
 function heartbeat(status){
+ if(!status&&local&&!ix){cachedCopy();return}
  health=status
  // A preloaded historical snapshot alone cannot establish a live connection.
  const connected=status?.hot&&status?.ping&&Date.now()-status.ping<300000
- const label=!status?'Կապը ընդհատված է':!status.hot?'Սպասում է դրամարկղին':connected?'Կապն ակտիվ է':'Անցանց'
+ const label=!status?'Կապն ընդհատված է':!status.hot?'Սպասում է դրամարկղին':connected?'Կապն ակտիվ է':'Անցանց'
  $('#status').classList.toggle('private',!!connected)
  $('#status').innerHTML='<i></i>'+label
  $('#refresh').disabled=false
  if(!ix){
   $('#output').innerHTML='<div class="panel blank">Հաշվետվությունը հասանելի չէ։ Ստուգեք կապը և կրկին փորձեք։</div>'
  }else{
-  const msg=connected?'Վերջին պատճենը՝ ':'Տվյալները կարող են հնացած լինել։ Վերջին պատճենը՝ '
-  $('#fresh')?.remove()
-  const line=document.createElement('div')
-  line.id='fresh';line.textContent=msg+stamp()
-  if(!connected)line.className='stale'
-  $('#period').after(line)
+  freshness()
  }
 }
-if(local){$('#open').hidden=true;openFile()}
-else if(location.hash.startsWith('#live=')){
- const secret=location.hash.slice(6)
- history.replaceState(null,'',location.pathname)
+function startLive(fragment){
+ screen(false)
+ $('#exit').hidden=local
  $('#open').hidden=true;$('#refresh').hidden=false;$('#refresh').disabled=true
  $('#status').textContent='Միացում…'
+ $('#title').textContent='Առցանց հաշվետվություններ'
+ $('#output').innerHTML='<div class="panel blank">Հաշվետվությունները բեռնվում են…</div>'
+ $('#download').disabled=$('#print').disabled=true
  try{
-  online=connection(secret,live=>install(live),heartbeat)
+  if(!fragment.startsWith('#live='))throw Error()
+  online=connection(fragment.slice(6),live=>install(live),heartbeat,local)
   online.sync()
  }catch{
-  $('#output').innerHTML='<div class="blank">Հղումն անվավեր է։ Նորից սկանավորեք անձնական QR կոդը։</div>'
-  $('#status').textContent='Կապ չկա'
+  if(local){cachedCopy();return}
+  welcome('Հղումն անվավեր է։ Նորից սկանավորեք անձնական QR կոդը կամ Mac-ում սեղմեք «Բացել առցանց»։')
  }
-}else install(checkData(demo()))
+}
+async function cachedCopy(){
+ $('#modal').close();online?.stop();online=health=undefined
+ await openFile()
+}
+async function startLocal(){
+ screen(false);$('#open').hidden=true
+ try{
+  const r=await fetch('./connect.json',{mode:'same-origin',cache:'no-store',redirect:'error'})
+  if(!r.ok)throw Error()
+  const config=await r.json()
+  if(!config.link.startsWith('https://areg06.github.io/smallstar-reports/#live='))throw Error()
+  startLive(new URL(config.link).hash)
+ }catch{cachedCopy()}
+}
+if(local)startLocal()
+else if(linkFragment){startLive(linkFragment);linkFragment=''}
+else welcome()
+// Opening a private link from this same tab may change only the fragment.
+if(!local)window.addEventListener('hashchange',()=>{
+ const fragment=location.hash
+ if(!fragment)return
+ history.replaceState(null,'',location.pathname)
+ welcome()
+ startLive(fragment)
+})
 
 // These two routes only exist on the owner's loopback server.
 async function pair(){
@@ -331,10 +412,12 @@ async function pair(){
   if(!response.ok)throw Error()
   const {link,activation}=await response.json()
   if(!link.startsWith('https://areg06.github.io/smallstar-reports/#live='))throw Error()
-  dialog('Միացնել սարքերը',`<p>Դրամարկղի համակարգչում բացեք <b>SmallStarLive.exe</b>, մուտքագրեք ակտիվացման կոդը և սեղմեք <b>Install and start</b>։</p>
-   ${activation?'<details><summary>Ցույց տալ ակտիվացման կոդը</summary><div id="activation"></div></details>':''}
-   <p>Հեռախոսով սկանավորեք անձնական QR կոդը։ Այն թույլ է տալիս կարդալ ձեր հաշվետվությունները։ Պահեք այն գաղտնի։</p>
+  const setup=activation?`<p>Դրամարկղի համակարգչում բացեք <b>SmallStarLive.exe</b>, մուտքագրեք ակտիվացման կոդը և սեղմեք <b>Install and start</b>։</p>
+   <details><summary>Ցույց տալ ակտիվացման կոդը</summary><div id="activation"></div></details>`:''
+  dialog('Միացնել սարքերը',`${setup}
+   <p>Այս Mac-ում սեղմեք <b>«Բացել առցանց»</b>։ Հեռախոսով դիտելու համար տեսախցիկով սկանավորեք անձնական QR կոդը։</p>
    <img id="qr" src="./connect.png" alt="Անձնական QR կոդ">
+   <p>QR կոդը թույլ է տալիս կարդալ ձեր հաշվետվությունները։ Այն պահեք գաղտնի։</p>
    <div class="dialog-actions"><button class="btn primary" id="visit">Բացել առցանց ${icon('arrow')}</button></div>`)
   if(activation)$('#activation').textContent=activation
   $('#visit').onclick=()=>window.open(link,'_blank','noopener,noreferrer')

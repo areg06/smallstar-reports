@@ -12,31 +12,77 @@
 <script type="module" src="./app.js"></script>
 </head>
 <body>
-<aside id="side">
+<main id="welcome" hidden aria-labelledby="welcome-title">
+ <div class="entry">
+  <div class="entry-brand"><img src="./star.svg" width="36" height="36" alt="">SmallStar<span>Reports</span></div>
+  <div id="bad-link" role="alert" hidden></div>
+  <div class="entry-card">
+   <section class="entry-intro">
+    <svg class="devices" viewBox="0 0 300 168" aria-hidden="true" fill="none">
+     <circle cx="151" cy="85" r="80" stroke="#48607b" stroke-dasharray="3 8"/>
+     <circle cx="151" cy="85" r="60" fill="#233e55"/>
+     <path d="M37 47h6m-3-3v6m219-17h9m-4.5-4.5v9M48 136h10m-5-5v10" stroke="#75a3b9" stroke-width="2.5" stroke-linecap="round"/>
+     <path d="M245 66q2 8 10 10-8 2-10 10-2-8-10-10 8-2 10-10M68 10q1 6 7 7-6 1-7 7-1-6-7-7 6-1 7-7" fill="#47e3bc"/>
+     <rect x="53" y="33" width="172" height="107" rx="10" fill="#112237" stroke="#c6d9ed" stroke-width="2.6"/>
+     <rect x="62" y="42" width="154" height="88" rx="5" fill="#24435c"/>
+     <path d="M39 136h201q0 10-10 10H49q-10 0-10-10Z" fill="#cfdded"/>
+     <path d="M122 136h34v3h-34z" fill="#6887a1"/>
+     <path d="M139 55c11 7 19 9 27 10v17c0 17-9 27-27 36-18-9-27-19-27-36V65c8-1 16-3 27-10Z" fill="#1bc9a0" stroke="#73f3ce" stroke-width="2"/>
+     <path d="M128 84l8 8 15-16" stroke="#12394d" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+     <rect x="195" y="65" width="48" height="87" rx="9" fill="#142942" stroke="#dbe8f5" stroke-width="2.6"/>
+     <path d="M213 72h12m-10 73h8" stroke="#bcd1e5" stroke-linecap="round" stroke-width="2"/>
+     <path d="M219 92q2 15 16 17-14 2-16 17-2-15-16-17 14-2 16-17" fill="#38e0b3"/>
+    </svg>
+    <h1 id="welcome-title">Խանութի<br>հաշվետվություններ</h1>
+    <p>Ձեր խանութի տվյալները հասանելի են անձնական հղումով կամ QR կոդով։</p>
+   </section>
+   <section class="entry-steps" aria-labelledby="steps-title">
+    <h2 id="steps-title">Ինչպե՞ս միանալ</h2>
+    <p>Mac-ում բացեք <b>SmallStar Reports</b> ծրագիրը և սեղմեք <strong>«Միացնել»</strong>։</p>
+    <div class="method">
+     <span><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18.5h2m-3-13h4"/></svg></span>
+     <div><h3>Հեռախոսով</h3><p>Տեսախցիկով սկանավորեք Mac-ի էկրանին երևացող անձնական QR կոդը։</p></div>
+    </div>
+    <div class="method">
+     <span><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2.5"/><path d="M8 21h8m-4-4v4"/></svg></span>
+     <div><h3>Նույն Mac-ում</h3><p>Բացված պատուհանում սեղմեք <strong>«Բացել առցանց»</strong>։</p></div>
+    </div>
+    <div class="warning"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 4v3"/></svg>Հղումն ու QR կոդը պահեք գաղտնի։</div>
+   </section>
+  </div>
+  <div class="alternatives">
+   <button id="welcome-file"><span data-icon="folder"></span><span><b>Բացել ֆայլը</b><small>Պահված .ssrep պատճեն այս սարքից</small></span><span data-icon="right"></span></button>
+   <button id="try-demo"><span data-icon="layers"></span><span><b>Դիտել օրինակը</b><small>Միայն հորինված տվյալներով</small></span><span data-icon="right"></span></button>
+  </div>
+ </div>
+</main>
+<aside id="side" hidden>
  <div class="brand"><img src="./star.svg" width="36" height="36" alt="">SmallStar<button id="shut" class="plain" aria-label="Փակել"></button></div>
  <div class="quick"><label for="find" data-icon="search"></label><input id="find" type="search" placeholder="Գտնել հաշվետվություն" aria-label="Գտնել հաշվետվություն"><kbd>/</kbd></div>
  <nav id="links" aria-label="Հաշվետվություններ"></nav>
  <div id="source"></div>
 </aside>
 <div id="shade" hidden></div>
-<main>
+<main id="dashboard" hidden>
  <header><button id="menu" class="plain" aria-label="Ցանկ" aria-controls="side" aria-expanded="false" data-icon="menu"></button>
  <div class="crumb"><span data-icon="layers"></span>Հաշվետվություններ<span data-icon="right"></span><strong id="crumb"></strong></div>
  <div class="grow"></div>
  <button id="status" class="tag"></button>
  <button class="btn primary" id="open"><span data-icon="folder"></span><span>Բացել ֆայլը</span></button>
  <button id="refresh" class="btn primary" hidden><span data-icon="refresh"></span>Թարմացնել</button>
- <input hidden type="file" id="file" accept=".ssrep,.gz,application/gzip">
+ <button id="exit" class="plain" aria-label="Փակել տվյալները" title="Փակել տվյալները" data-icon="close" hidden></button>
  </header>
  <div class="content">
  <div class="heading"><h1 id="title">Հաշվետվություններ</h1><div class="actions">
  <button class="btn" id="print" aria-label="Տպել" title="Տպել / PDF" data-icon="print"></button>
  <button class="btn" id="download" title="Արտահանել CSV" aria-label="Արտահանել CSV"><span data-icon="download"></span><span>Արտահանել</span></button></div></div>
  <div id="period"></div>
+ <div id="fresh" hidden></div>
  <div id="output" aria-live="polite"><div class="blank">Տվյալները բեռնվում են…</div></div>
  <div id="footnote"></div>
  </div>
 </main>
+<input hidden type="file" id="file" accept=".ssrep,.gz,application/gzip">
 <dialog id="modal"></dialog>
 <div id="notice" role="status" hidden></div>
 <noscript>Միացրեք JavaScript-ը՝ հաշվետվությունները բացելու համար։</noscript>

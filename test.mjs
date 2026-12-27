@@ -80,3 +80,11 @@ assert.deepEqual(merged.sales.map(s=>s[0]),[1,11])
 assert.deepEqual(merged.lines.map(l=>l.slice(0,2)),[[0,1],[1,0]])
 assert.equal(mergeSnapshots(current,sample),current)
 assert.throws(()=>mergeSnapshots(sample,{...current,since:'2025-01-01'}))
+
+const tillsOnly={...current,suppliers:[['X',0], ...current.suppliers],orders:[],incoming:[],orderSource:'base'}
+const partial=mergeSnapshots(sample,tillsOnly)
+assert.equal(partial.ordersAsOf,sample.asOf)
+assert.deepEqual(partial.orders,[[1,day,1,180,120]])
+assert.deepEqual(partial.incoming,[[0,1,3,60,100]])
+assert.equal(sample.incoming[0][1],0)
+assert.equal(report(period(indexData(checkData(partial)),day,day),'orders').rows[0][2],'C')
