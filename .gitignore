@@ -1,0 +1,17 @@
+*
+!/.gitignore
+!/.nojekyll
+!/index.html
+!/style.css
+!/app.js
+!/icons.js
+!/chart.js
+!/reports.js
+!/demo.js
+!/star.svg
+!/armenian.woff2
+!/latin.woff2
+!/FONT-LICENSE.txt
+!/README.md
+!/test.mjs
+!/live.js

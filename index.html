@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="hy">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self' https://*.workers.dev; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>SmallStar · Հաշվետվություններ</title>
+<link rel="icon" href="./star.svg">
+<link rel="stylesheet" href="./style.css">
+<script type="module" src="./app.js"></script>
+</head>
+<body>
+<aside id="side">
+ <div class="brand"><img src="./star.svg" width="36" height="36" alt="">SmallStar<button id="shut" class="plain" aria-label="Փակել"></button></div>
+ <div class="quick"><label for="find" data-icon="search"></label><input id="find" type="search" placeholder="Գտնել հաշվետվություն" aria-label="Գտնել հաշվետվություն"><kbd>/</kbd></div>
+ <nav id="links" aria-label="Հաշվետվություններ"></nav>
+ <div id="source"></div>
+</aside>
+<div id="shade" hidden></div>
+<main>
+ <header><button id="menu" class="plain" aria-label="Ցանկ" aria-controls="side" aria-expanded="false" data-icon="menu"></button>
+ <div class="crumb"><span data-icon="layers"></span>Հաշվետվություններ<span data-icon="right"></span><strong id="crumb"></strong></div>
+ <div class="grow"></div>
+ <button id="status" class="tag"></button>
+ <button class="btn primary" id="open"><span data-icon="folder"></span><span>Բացել ֆայլը</span></button>
+ <button id="refresh" class="btn primary" hidden><span data-icon="refresh"></span>Թարմացնել</button>
+ <input hidden type="file" id="file" accept=".ssrep,.gz,application/gzip">
+ </header>
+ <div class="content">
+ <div class="heading"><h1 id="title">Հաշվետվություններ</h1><div class="actions">
+ <button class="btn" id="print" aria-label="Տպել" title="Տպել / PDF" data-icon="print"></button>
+ <button class="btn" id="download" title="Արտահանել CSV" aria-label="Արտահանել CSV"><span data-icon="download"></span><span>Արտահանել</span></button></div></div>
+ <div id="period"></div>
+ <div id="output" aria-live="polite"><div class="blank">Տվյալները բեռնվում են…</div></div>
+ <div id="footnote"></div>
+ </div>
+</main>
+<dialog id="modal"></dialog>
+<div id="notice" role="status" hidden></div>
+<noscript>Միացրեք JavaScript-ը՝ հաշվետվությունները բացելու համար։</noscript>
+</body></html>

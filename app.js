@@ -1,0 +1,342 @@
+import {connection,unpack} from './live.js'
+import {demo} from './demo.js'
+import {icon} from './icons.js'
+import {checkData,indexData,period,report,days,add,list,ymd,avg,supplier} from './reports.js'
+import {cards,charts,drawDonut,plot,esc,num,money,date,show} from './chart.js'
+
+const $=s=>document.querySelector(s)
+const local=location.hostname==='127.0.0.1'&&location.hash==='#snapshot'
+let online,health
+let ix,ctx,view=list[0],data,visible=[],page=0,sort=-1,dir=1,query='',pending=false,timer,blob
+const size=35
+const fmtTime=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Yerevan',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+const stamp=()=>date(ix.last)+' · '+fmtTime.format(new Date(ix.d.asOf))
+const collate=new Intl.Collator('hy',{numeric:true,sensitivity:'base'})
+const latin=Object.fromEntries([...'աբգդեզէըթժիլխծկհձղճմյնշտոպչռսվտրցւփքօֆջ'].map((x,i)=>[x,'a b g d e z e y t zh i l kh ts k h dz gh ch m y n sh t o p ch r s v t r ts v p q o f j'.split(' ')[i]]))
+function fold(x){
+ return String(x).toLowerCase().replaceAll('ու','u').replace(/եւ|և/g,'ev').replace(/[ա-ֆ]/g,k=>latin[k]||k).replace(/kh/g,'x').replace(/q/g,'k').replace(/[^a-zа-я0-9]+/giu,'')
+}
+const matches=(s,q)=>s.toLowerCase().includes(q.toLowerCase())||(fold(q)&&fold(s).includes(fold(q)))
+function nav(){
+ const q=$('#find').value.trim()
+ let group='',html=''
+ for(const item of list){
+  if(q&&!matches(item.name+' '+item.group,q))continue
+  if(group!==item.group)html+=`<h3>${group=item.group}</h3>`
+  html+=`<button data-go="${item.id}" ${item===view?'aria-current="page"':''}>${icon(item.icon,18)}<span>${item.name}</span></button>`
+ }
+ $('#links').innerHTML=html||'<p>Ոչինչ չի գտնվել</p>'
+}
+function notify(message,persist=false){
+ clearTimeout(timer)
+ $('#notice').hidden=false;$('#notice').textContent=message
+ if(!persist)timer=setTimeout(()=>$('#notice').hidden=true,5500)
+}
+function dialog(name,html,wide=false){
+ const el=$('#modal')
+ el.classList.toggle('wide',wide)
+ el.innerHTML=`<div class="modal-top"><h2>${esc(name)}</h2><button class="plain" id="close" aria-label="Փակել">${icon('close',21)}</button></div>${html}`
+ el.showModal()
+ $('#close').onclick=()=>el.close()
+ el.onclick=e=>{if(e.target===el&&!(e.clientX>el.getBoundingClientRect().left&&e.clientX<el.getBoundingClientRect().right&&e.clientY>el.getBoundingClientRect().top&&e.clientY<el.getBoundingClientRect().bottom))el.close()}
+}
+function sourceInfo(){
+ if(online)return liveInfo()
+ dialog('Տվյալների աղբյուր',`<p>${ix.d.demo?'Փորձնական տվյալները հորինված են։':local?'Բացված է վաճառքի ծրագրի տեղային պատճենը։ «Թարմացնել» կոճակը նոր պատճեն է կարդում խանութի ցանցից։':'Բացված է այս սարքից ընտրված պատճենը։'}<br>${stamp()} · ${num(ix.d.sales.length)} կտրոն</p>
+ <p>Հաշվետվությունները մշակվում են այս ներդիրում։ Ֆայլը GitHub չի ուղարկվում։ Պատճենը գաղտնագրված չէ։ Պահեք այն ապահով տեղում։</p>
+ <p>${local?'Այլ սարքում դիտելու համար պահեք պատճենը և բացեք այն SmallStar Reports կայքում։':'Ընտրեք SmallStar Reports ծրագրից պահված .ssrep ֆայլը։ Ներդիրը վերաբացելիս կրկին ընտրեք ֆայլը։'}</p>
+ <div class="dialog-actions"><button class="btn" data-go="sources">Տվյալների ստուգում</button>
+ ${local?'<button class="btn primary" id="savepack">Պահել պատճենը</button>':'<button class="btn primary" id="pick">Բացել ֆայլը</button>'}${!local&&!ix.d.demo?'<button class="btn" id="forget">Փակել տվյալները</button>':''}</div>`)
+ if($('#pick'))$('#pick').onclick=()=>{$('#modal').close();$('#file').click()}
+ if($('#forget'))$('#forget').onclick=()=>{$('#modal').close();install(demo())}
+ if($('#savepack'))$('#savepack').onclick=()=>download(blob,'SmallStar-'+ix.last+'.ssrep')
+}
+function choose(start,end){
+ if(!Number.isFinite(days(start,end))||days(start,end)<1||days(start,end)>36600){notify('Ստուգեք օրերի հերթականությունը և ընտրեք մինչև 100 տարի։');return}
+ $('#modal').close()
+ ctx=period(ix,start,end)
+ render()
+}
+function periodBar(){
+ if(view.snapshot){$('#period').innerHTML=`<div class="asof">${icon('clock',16)}Պատճենի պահի դրությամբ · ${stamp()}</div>`;return}
+ const end=ix.last
+ const presets=[['Այսօր',end],['7 օր',add(end,-6)],['30 օր',add(end,-29)],['Այս ամիս',end.slice(0,8)+'01']]
+ if(ymd(new Date())!==end)presets[0][0]='Վերջին օր'
+ $('#period').innerHTML=`<div class="presets">${presets.map(([k,s])=>`<button data-start="${s}" aria-pressed="${ctx.start===s&&ctx.end===end}">${k}</button>`).join('')}</div>
+ <button class="btn" id="calendar">${icon('cal',16)} ${date(ctx.start)} – ${date(ctx.end)} ${icon('down',15)}</button>`
+ $('#calendar').onclick=()=>{
+  dialog('Ժամանակահատված',`<div class="dates"><label>Սկիզբ<input type="date" id="start" required value="${ctx.start}"></label><label>Ավարտ<input type="date" id="end" required value="${ctx.end}"></label></div>
+  <div class="dialog-actions"><button class="btn" data-start="${ix.first}">Ամբողջը</button><button class="btn" data-start="${end.slice(0,4)}-01-01">Այս տարի</button><button class="btn primary" id="apply">Կիրառել</button></div>`)
+  $('#apply').onclick=()=>choose($('#start').value,$('#end').value)
+ }
+}
+const noteText=()=>online?'Առցանց պատճեն':ix.d.demo?'Փորձնական տվյալներ':'Տեղային պատճեն'
+function install(d,file){
+ const index=indexData(d)
+ const keep=!!(online&&ix)
+ const advance=keep&&ctx.end===ix.last
+ const start=keep?(advance?add(index.last,1-ctx.len):ctx.start):add(index.last,-29)
+ const end=keep&&!advance?ctx.end:index.last
+ const next=period(index,start,end)
+ const saved=keep?{query,page,sort,dir,y:scrollY,focus:document.activeElement.id,left:$('#sheet')?.scrollLeft,metric:$('#metric')?.value}:null
+ ix=index;ctx=next;blob=file;if(!keep)view=list[0]
+ $('#status').classList.toggle('private',!d.demo)
+ $('#status').innerHTML=`<i></i>${noteText()}`
+ $('#source').innerHTML=`<button id="sourceBtn">${icon('database',19)}<span>${noteText()}<small>${stamp()}</small></span>${icon('info',15)}</button>`
+ $('#sourceBtn').onclick=sourceInfo
+ $('#open').hidden=!!online;$('#refresh').hidden=!(local||online)
+ if(local){
+  $('#open').className='btn'
+  $('#open').innerHTML=icon('refresh',16)+'<span>Միացնել</span>'
+  $('#open').onclick=pair
+ }
+ if(!keep)$('#find').value=''
+ render()
+ if(keep){
+  if(view.id!=='home'){
+   query=saved.query;sort=saved.sort;dir=saved.dir
+   $('#query').value=query;filter();page=Math.max(0,Math.min(saved.page,Math.ceil(visible.length/size)-1));table()
+   $('#sheet').scrollLeft=saved.left
+   if(saved.focus==='query')$('#query').focus({preventScroll:true})
+  }else if(saved.metric){$('#metric').value=saved.metric;plot(ctx)}
+  window.scrollTo(0,saved.y)
+ }
+}
+async function openFile(file,renew=false){
+ if(pending)return
+ pending=true
+ $('#refresh').disabled=$('#open').disabled=true
+ notify(renew?'Տվյալները թարմացվում են… Պատուհանը բաց պահեք։':'Պատճենը բացվում է…',true)
+ try{
+  if(local){
+   const r=await fetch(renew?'./refresh':'./Reports.ssrep',{method:renew?'POST':'GET',headers:renew?{'X-SmallStar':'1'}:{},cache:'no-store',mode:'same-origin',redirect:'error'})
+   if(!r.ok)throw Error('Local data unavailable')
+   file=await r.blob()
+  }
+  const raw=await unpack(file)
+  install(raw,file)
+  notify(renew?'Պատճենը թարմացվեց։':'Բացվեց տեղային պատճենը։')
+ }catch{
+  const message=local?'Կապը չհաջողվեց։ Ստուգեք խանութի ցանցը և նորից բացեք SmallStar Reports-ը։':'Չհաջողվեց բացել ֆայլը։ Ընտրեք վավեր .ssrep պատճեն։'
+  notify(message)
+  if(!ix)$('#output').innerHTML=`<div class="blank">${message}</div>`
+ }finally{
+  $('#refresh').disabled=$('#open').disabled=pending=false;$('#file').value=''
+ }
+}
+function go(id){
+ const next=list.find(x=>x.id===id);if(!next||!ix)return
+ view=next
+ $('#modal').close();$('#find').value='';toggle(false);render()
+ const current=$('#links [aria-current]')
+ if(current)current.scrollIntoView({block:'nearest'})
+ window.scrollTo(0,0)
+}
+function top(){
+ const r=report(ctx,'products').rows.slice(0,6)
+ const max=Math.max(1,r[0]?.[4]||1)
+ return `<section class="panel top"><div class="panel-title"><h2>Ամենավաճառվող ապրանքներ</h2>
+ <button class="link" data-go="products">Տեսնել բոլորը ${icon('arrow',16)}</button></div>
+ <div class="scroll"><table><thead><tr><th>Ապրանք</th><th>Կոդ</th><th class="num">Քանակ</th><th class="num">Վաճառք</th><th>Ծավալ</th></tr></thead><tbody>${r.map((row,i)=>`<tr><td><button class="cell-link" data-item="${esc(row[1])}"><span class="rank">${i+1}</span>${esc(row[0])}</button></td><td>${esc(row[1])}</td><td class="num">${num(row[3],4)} ${esc(row[2])}</td><td class="num"><strong>${money(row[4])}</strong></td><td><progress max="${max}" value="${Math.max(0,row[4])}"></progress></td></tr>`).join('')}</tbody></table></div>${!r.length?empty():''}</section>`
+}
+const empty=()=>`<div class="blank">${icon('search',25)} <strong>Տվյալներ չկան</strong>${query?'Փոխեք որոնման բառը։':view.snapshot?'Այս բաժնում գրառումներ չեն գտնվել։':'Ընտրեք այլ ժամանակահատված։'}${!view.snapshot&&!query?`<button class="link" data-start="${ix.first}">Ցույց տալ ամբողջը ${icon('arrow')}</button>`:''}</div>`
+function render(){
+ query='';sort=-1;dir=1;page=0
+ $('#crumb').textContent=view.group
+ $('#title').textContent=view.name
+ document.title=view.name+' · SmallStar'
+ nav();periodBar()
+ data=report(ctx,view.id);visible=data.rows
+ $('#download').disabled=!visible.length
+ $('#footnote').textContent=noteText()+' · '+stamp()+'  /  '+data.note
+ if(view.id==='home'){
+  $('#output').innerHTML=cards(ctx)+charts()+top()
+  $('#compare').onclick=()=>{const a=$('#compare');a.setAttribute('aria-pressed',a.getAttribute('aria-pressed')!=='true');plot(ctx)}
+  $('#metric').onchange=()=>plot(ctx)
+  drawDonut(ctx);plot(ctx)
+ }else{
+  $('#output').innerHTML=`<section class="panel report"><div class="table-header"><label class="filter">${icon('search',17)}<input id="query" type="search" placeholder="Անվանում, կոդ կամ բառ" aria-label="Որոնել աղյուսակում"></label><div class="count" id="count"></div></div><div class="scroll" id="sheet"></div><div id="pager"></div></section>`
+  $('#query').oninput=e=>{query=e.target.value.trim();filter()}
+  table()
+ }
+}
+function filter(){
+ const code=ix.d.products[ix.aliases.get(query)]?.[0]
+ visible=query?data.rows.filter(row=>(code&&data.action==='product'&&row[1]===code)||matches(row.join(' '),query)):[...data.rows]
+ if(sort>=0)visible.sort((a,b)=>dir*(typeof a[sort]==='number'?a[sort]-b[sort]:collate.compare(a[sort],b[sort])))
+ page=0;table()
+}
+const numeric=t=>['n','q','m','p'].includes(t)
+const td=(v,type)=>`<td class="${numeric(type)?'num':''} ${numeric(type)&&v<0?'red':''}">${esc(show(v,type))}</td>`
+function table(print=false){
+ const n=visible.length,a=page*size,b=Math.min(n,a+size)
+ $('#count').textContent=num(n)+' գրառում'
+ $('#download').disabled=!n
+ const offset=print?0:a
+ const rows=print?visible:visible.slice(a,b)
+ const headings=data.columns.map(({name,type},i)=>`<th class="${numeric(type)?'num':''}" aria-sort="${sort!==i?'none':dir===1?'ascending':'descending'}"><button data-sort="${i}">${esc(name)}${sort===i?(dir===1?'↑':'↓'):icon('sort',12)}</button></th>`).join('')
+ const body=rows.map((r,i)=>'<tr>'+r.map((v,j)=>!j&&data.action?`<td><button class="cell-link" data-row="${i+offset}">${esc(show(v,data.columns[j].type))}</button></td>`:td(v,data.columns[j].type)).join('')+'</tr>').join('')
+ const sum=data.columns.map(({type,name},i)=>{
+  if(!i)return '<td>Ընդամենը</td>'
+  const skip=type==='p'||['Գին','Միջին կտրոն','Շեմ','Մեծածախ','Մարժա'].includes(name)||(name==='Ինքնարժեք'&&['stock','deficit','scale','prices'].includes(view.id))||(type==='q'&&data.action==='product'&&new Set(visible.map(r=>r[2])).size>1)||view.id==='sources'
+  if(!numeric(type)||skip)return '<td></td>'
+  return td(visible.reduce((x,r)=>x+(r[i]??0),0),type)
+ }).join('')
+ $('#sheet').innerHTML=`<table><thead><tr>${headings}</tr></thead><tbody>${body}</tbody>${n>1&&view.id!=='sources'?'<tfoot><tr>'+sum+'</tr></tfoot>':''}</table>${!n?empty():''}`
+ $('#pager').innerHTML=n>size?`<span>${num(a+1)}–${num(b)} / ${num(n)}</span><div><button class="btn" id="prev" aria-label="Նախորդ էջ" ${!page?'disabled':''}>${icon('left')}</button><button class="btn" id="next" aria-label="Հաջորդ էջ" ${b>=n?'disabled':''}>${icon('right')}</button></div>`:''
+ if(n>size){
+  $('#prev').onclick=()=>{page--;table();window.scrollTo(0,0)}
+  $('#next').onclick=()=>{page++;table();window.scrollTo(0,0)}
+ }
+}
+function detail(title,info,headers,rows){
+ const cols=headers.split('|').map(x=>x.split(':'))
+ const html=`<p>${esc(info)}</p><div class="scroll"><table><thead><tr>${cols.map(([v,t])=>`<th class="${numeric(t)?'num':''}">${v}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>'<tr>'+row.map((v,i)=>td(v,cols[i][1])).join('')+'</tr>').join('')}</tbody></table></div>${!rows.length?'<p>Տողեր չկան։</p>':''}`
+ dialog(title,html,true)
+}
+function product(code){
+ const d=ix.d,i=d.products.findIndex(r=>r[0]===code),p=d.products[i]
+ if(!p)return
+ const sold=ctx.items.get(i),rec=ctx.received.get(i)
+ detail(p[1],p[0]+' · '+supplier(d,p[7])+' · '+(d.groups[p[6]]||'—'),'Ցուցանիշ|Արժեք',[
+  ['Մնացորդ',num(p[4],6)+' '+p[5]],['Գին',show(p[2],'m')],['Ինքնարժեք',show(p[3],'m')],
+  ['Ընտրված շրջան',date(ctx.start)+' – '+date(ctx.end)],['Քանակ',num(sold?.qty,6)+' '+p[5]],['Վաճառք',show(sold?.sum||0,'m')],['Մուտք',num(rec?.qty,6)+' '+p[5]]
+ ])
+}
+function drill(row){
+ const d=ix.d
+ switch(data.action){
+ case 'product':return product(row[1])
+ case 'date':view=list.find(r=>r.id==='tickets');return choose(row[0],row[0])
+ case 'month':{
+  const start=row[0]+'-01',end=add(add(start,32).slice(0,8)+'01',-1)
+  view=list.find(r=>r.id==='days');return choose(start<ctx.start?ctx.start:start,end>ctx.end?ctx.end:end)
+ }
+ case 'ticket':case 'order':{
+  const t=data.action==='ticket',ar=t?d.sales:d.orders
+  const i=ar.findIndex(r=>r[0]===row[0]),r=ar[i]
+  const lines=[]
+  for(const [parent,j,q,p] of (t?d.lines:d.incoming))if(parent===i)lines.push([d.products[j][1],d.products[j][0],q,p,q*p])
+  detail((t?'Կտրոն № ':'Մուտք № ')+r[0],date(r[1])+' · '+(t?r[2]:supplier(d,r[2]))+' · '+show(r[3],'m'),'Ապրանք|Կոդ|Քանակ:q|Գին:m|Գումար:m',lines)
+ }
+ }
+}
+function download(file,name){
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(file);a.download=name;a.click()
+ setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+}
+function exportCSV(){
+ const csv=v=>{
+  const s=typeof v==='number'?String(+v.toFixed(6)):String(v??'').replace(/^(\s*[=+\-@\t\r\n])/,"'$1")
+  return '"'+s.replaceAll('"','""')+'"'
+ }
+ const parts=['\uFEFF',data.columns.map(c=>csv(c.name)).join(',')+'\r\n']
+ for(let i=0;i<visible.length;i+=2000)parts.push(visible.slice(i,i+2000).map(r=>r.map(csv).join(',')+'\r\n').join(''))
+ download(new Blob(parts,{type:'text/csv;charset=utf-8'}),'SmallStar-'+(ix.d.demo?'demo-':'')+view.id+'-'+(view.snapshot?ix.last:ctx.start+'_'+ctx.end)+'.csv')
+}
+function toggle(state){
+ document.body.classList.toggle('menu-open',state)
+ $('#shade').hidden=!state;$('#menu').setAttribute('aria-expanded',state)
+}
+for(const el of document.querySelectorAll('[data-icon]'))el.innerHTML=icon(el.dataset.icon)
+$('#shut').innerHTML=icon('close')
+$('#menu').onclick=()=>toggle(true)
+$('#shut').onclick=$('#shade').onclick=()=>toggle(false)
+$('#find').oninput=nav
+$('#find').onkeydown=e=>{if(e.key==='Enter')$('#links button')?.click()}
+$('#status').onclick=()=>ix&&sourceInfo()
+$('#open').onclick=()=>$('#file').click()
+$('#refresh').onclick=()=>online?online.sync():openFile(null,true)
+$('#file').onchange=e=>{if(e.target.files[0])openFile(e.target.files[0])}
+$('#download').onclick=()=>data&&exportCSV()
+$('#print').onclick=()=>{
+ if(view.id!=='home'&&visible.length>1500){notify('Տպելու համար ընտրեք մինչև 1 500 տող։ Բոլոր տողերը հասանելի են CSV ֆայլում։');return}
+ if(view.id!=='home')table(true)
+ window.print()
+}
+window.addEventListener('afterprint',()=>{if(view.id!=='home')table()})
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button')
+ if(!b||!ix)return
+ const x=b.dataset
+ if(x.go)go(x.go)
+ if(x.start)choose(x.start,ix.last)
+ if(x.item!==undefined)product(x.item)
+ if(x.sort!==undefined){dir=sort===+x.sort?-dir:1;sort=+x.sort;filter()}
+ if(x.row!==undefined)drill(visible[+x.row])
+})
+document.addEventListener('keydown',e=>{
+ if($('#modal').open)return
+ if(e.key==='Escape')toggle(false)
+ if(e.key==='/'&&!e.target.matches('input,select')){
+  e.preventDefault()
+  if(matchMedia('(max-width: 980px)').matches)toggle(true)
+  $('#find').focus()
+ }
+})
+if(!local&&!location.hash.startsWith('#live=')){
+ document.addEventListener('dragover',e=>e.preventDefault())
+ document.addEventListener('drop',e=>{e.preventDefault();if(e.dataTransfer.files[0])openFile(e.dataTransfer.files[0])})
+}
+let resize
+window.addEventListener('resize',()=>{clearTimeout(resize);resize=setTimeout(()=>{if(ctx&&view.id==='home')plot(ctx)},100)})
+function liveInfo(){
+ const last=health?.ping?new Date(health.ping):null
+ dialog('Առցանց հաշվետվություններ',`<p>Վերջին պատճենը՝ ${stamp()}<br>Սերվերի վերջին կապը՝ ${last?date(ymd(last))+' · '+fmtTime.format(last):'անհայտ'}</p>
+ <p>Ծրագիրը ստուգում է փոփոխություններն ամեն րոպե։ Այս էջը բացելիս տվյալները վերծանվում են ձեր սարքում։ Մի փոխանցեք անձնական հղումը կամ QR կոդը։</p>
+ <p>Վերաբացելու համար օգտագործեք ձեր անձնական հղումը կամ կրկին սկանավորեք QR կոդը։</p>
+ <div class="dialog-actions"><button class="btn" data-go="sources">Տվյալների ստուգում</button><button class="btn" id="leave">Անջատել</button></div>`)
+ $('#leave').onclick=()=>{online.stop();location.replace(location.pathname)}
+}
+function heartbeat(status){
+ health=status
+ // A preloaded historical snapshot alone cannot establish a live connection.
+ const connected=status?.hot&&status?.ping&&Date.now()-status.ping<300000
+ const label=!status?'Կապը ընդհատված է':!status.hot?'Սպասում է դրամարկղին':connected?'Կապն ակտիվ է':'Անցանց'
+ $('#status').classList.toggle('private',!!connected)
+ $('#status').innerHTML='<i></i>'+label
+ $('#refresh').disabled=false
+ if(!ix){
+  $('#output').innerHTML='<div class="panel blank">Հաշվետվությունը հասանելի չէ։ Ստուգեք կապը և կրկին փորձեք։</div>'
+ }else{
+  const msg=connected?'Վերջին պատճենը՝ ':'Տվյալները կարող են հնացած լինել։ Վերջին պատճենը՝ '
+  $('#fresh')?.remove()
+  const line=document.createElement('div')
+  line.id='fresh';line.textContent=msg+stamp()
+  if(!connected)line.className='stale'
+  $('#period').after(line)
+ }
+}
+if(local){$('#open').hidden=true;openFile()}
+else if(location.hash.startsWith('#live=')){
+ const secret=location.hash.slice(6)
+ history.replaceState(null,'',location.pathname)
+ $('#open').hidden=true;$('#refresh').hidden=false;$('#refresh').disabled=true
+ $('#status').textContent='Միացում…'
+ try{
+  online=connection(secret,live=>install(live),heartbeat)
+  online.sync()
+ }catch{
+  $('#output').innerHTML='<div class="blank">Հղումն անվավեր է։ Նորից սկանավորեք անձնական QR կոդը։</div>'
+  $('#status').textContent='Կապ չկա'
+ }
+}else install(checkData(demo()))
+
+// These two routes only exist on the owner's loopback server.
+async function pair(){
+ if(!local)return
+ try{
+  const response=await fetch('./connect.json',{mode:'same-origin',cache:'no-store',redirect:'error'})
+  if(!response.ok)throw Error()
+  const {link,activation}=await response.json()
+  if(!link.startsWith('https://areg06.github.io/smallstar-reports/#live='))throw Error()
+  dialog('Միացնել սարքերը',`<p>Դրամարկղի համակարգչում բացեք <b>SmallStarLive.exe</b>, մուտքագրեք ակտիվացման կոդը և սեղմեք <b>Install and start</b>։</p>
+   ${activation?'<details><summary>Ցույց տալ ակտիվացման կոդը</summary><div id="activation"></div></details>':''}
+   <p>Հեռախոսով սկանավորեք անձնական QR կոդը։ Այն թույլ է տալիս կարդալ ձեր հաշվետվությունները։ Պահեք այն գաղտնի։</p>
+   <img id="qr" src="./connect.png" alt="Անձնական QR կոդ">
+   <div class="dialog-actions"><button class="btn primary" id="visit">Բացել առցանց ${icon('arrow')}</button></div>`)
+  if(activation)$('#activation').textContent=activation
+  $('#visit').onclick=()=>window.open(link,'_blank','noopener,noreferrer')
+ }catch{notify('Նորից բացեք SmallStar Reports-ը։')}
+}
