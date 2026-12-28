@@ -1,4 +1,4 @@
-import {connection,unpack} from './live.js'
+import {connection,unpack,isConnected} from './live.js'
 import {icon} from './icons.js'
 import {checkData,indexData,period,report,days,add,list,ymd,avg,supplier} from './reports.js'
 import {cards,charts,drawDonut,plot,esc,num,money,date,show} from './chart.js'
@@ -7,7 +7,7 @@ const $=s=>document.querySelector(s)
 const local=location.hostname==='127.0.0.1'&&location.hash==='#snapshot'
 let online,health,visit=0
 let linkFragment=local?'':location.hash
-if(linkFragment)history.replaceState(null,'',location.pathname)
+
 let ix,ctx,view=list[0],data,visible=[],page=0,sort=-1,dir=1,query='',pending=false,timer,blob
 const size=35
 const fmtTime=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Yerevan',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
@@ -45,7 +45,8 @@ function screen(welcome){
  $('#welcome').hidden=!welcome
  $('#dashboard').hidden=$('#side').hidden=welcome
 }
-function welcome(message=''){
+function welcome(message='',clear=true){
+ if(clear&&!local&&location.hash)history.replaceState(null,'',location.pathname)
  visit++
  online?.stop()
  online=health=ix=ctx=data=blob=undefined
@@ -104,10 +105,10 @@ function periodBar(){
   $('#apply').onclick=()=>choose($('#start').value,$('#end').value)
  }
 }
-const noteText=()=>online?'Անձնական առցանց կապ':ix.d.demo?'Փորձնական տվյալներ':'Տեղային պատճեն'
+const noteText=()=>online?'Առցանց հաշվետվություններ':ix.d.demo?'Փորձնական տվյալներ':'Տեղային պատճեն'
 function freshness(){
  const line=$('#fresh')
- const connected=!!(health?.hot&&health?.ping&&Date.now()-health.ping<300000)
+ const connected=isConnected(health)
  const stale=!!online&&!connected
  const label=ix.d.demo?'Օրինակի բոլոր թվերը հորինված են։':online?'Առցանց տվյալներ':'Տեղային պատճեն'
  const asOf=ix.d.demo?'':(stale?' · Տվյալները կարող են հնացած լինել։ ':' · ')+'Վերջին պատճենը՝ '+stamp()+' (Երևան)'
@@ -136,8 +137,8 @@ function install(d,file){
  $('#open').hidden=!!online&&!local;$('#refresh').hidden=!(local||online)
  if(local){
   $('#open').className='btn'
-  $('#open').innerHTML=icon('refresh',16)+'<span>Միացնել</span>'
-  $('#open').setAttribute('aria-label','Միացնել')
+  $('#open').innerHTML=icon('share',16)+'<span>Կիսվել</span>'
+  $('#open').setAttribute('aria-label','Կիսվել')
   $('#open').onclick=pair
  }
  if(!keep){$('#find').value='';window.scrollTo(0,0)}
@@ -303,7 +304,19 @@ $('#find').oninput=nav
 $('#find').onkeydown=e=>{if(e.key==='Enter')$('#links button')?.click()}
 $('#status').onclick=()=>ix&&sourceInfo()
 $('#open').onclick=()=>$('#file').click()
-$('#refresh').onclick=()=>online?online.sync():openFile(null,true)
+$('#refresh').onclick=async()=>{
+ if(!online)return openFile(null,true)
+ const client=online,previous=ix
+ const btn=$('#refresh')
+ btn.disabled=true
+ btn.setAttribute('aria-busy','true')
+ const result=await client.sync()
+ btn.removeAttribute('aria-busy')
+ if(online!==client)return
+ btn.disabled=false
+ if(result===false)notify('Կապը չհաջողվեց։ Կրկին փորձեք։')
+ if(result===true)notify(previous!==ix?'Տվյալները թարմացվեցին։':'Նոր տվյալներ չկան։')
+}
 $('#file').onchange=e=>{if(e.target.files[0])openFile(e.target.files[0])}
 $('#download').onclick=()=>data&&exportCSV()
 $('#print').onclick=()=>{
@@ -340,8 +353,8 @@ window.addEventListener('resize',()=>{clearTimeout(resize);resize=setTimeout(()=
 function liveInfo(){
  const last=health?.ping?new Date(health.ping):null
  dialog('Առցանց հաշվետվություններ',`<p>Վերջին պատճենը՝ ${stamp()}<br>Սերվերի վերջին կապը՝ ${last?date(ymd(last))+' · '+fmtTime.format(last):'անհայտ'}</p>
- <p>Ծրագիրը ստուգում է փոփոխություններն ամեն րոպե։ Այս էջը բացելիս տվյալները վերծանվում են ձեր սարքում։ Մի փոխանցեք անձնական հղումը կամ QR կոդը։</p>
- <p>Վերաբացելու համար օգտագործեք ձեր անձնական հղումը կամ կրկին սկանավորեք QR կոդը։</p>
+ <p>Բաց էջը թարմացումները ստուգում է 10 րոպեն մեկ։ Հիմա ստուգելու համար սեղմեք «Թարմացնել»։</p>
+ <p>Հղումն ունեցող յուրաքանչյուր ոք կարող է դիտել և ներբեռնել հաշվետվությունները։</p>
  <div class="dialog-actions"><button class="btn" data-go="sources">Տվյալների ստուգում</button><button class="btn" id="leave">Անջատել</button></div>`)
  if(local)$('#leave').textContent='Բացել տեղային պատճենը'
  $('#leave').onclick=()=>local?cachedCopy():welcome()
@@ -350,7 +363,7 @@ function heartbeat(status){
  if(!status&&local&&!ix){cachedCopy();return}
  health=status
  // A preloaded historical snapshot alone cannot establish a live connection.
- const connected=status?.hot&&status?.ping&&Date.now()-status.ping<300000
+ const connected=isConnected(status)
  const label=!status?'Կապն ընդհատված է':!status.hot?'Սպասում է դրամարկղին':connected?'Կապն ակտիվ է':'Անցանց'
  $('#status').classList.toggle('private',!!connected)
  $('#status').innerHTML='<i></i>'+label
@@ -371,11 +384,15 @@ function startLive(fragment){
  $('#download').disabled=$('#print').disabled=true
  try{
   if(!fragment.startsWith('#live='))throw Error()
-  online=connection(fragment.slice(6),live=>install(live),heartbeat,local)
+  online=connection(fragment.slice(6),live=>install(live),heartbeat,local,percent=>{
+   if(ix)return
+   const box=$('#output .blank')
+   if(box)box.textContent=percent<100?'Բեռնվում է պատմությունը՝ '+percent+'%':'Հաշվետվությունները պատրաստվում են…'
+  })
   online.sync()
  }catch{
   if(local){cachedCopy();return}
-  welcome('Հղումն անվավեր է։ Նորից սկանավորեք անձնական QR կոդը կամ Mac-ում սեղմեք «Բացել առցանց»։')
+  welcome('Հղումն անվավեր է։ Բացեք հաշվետվությունների ամբողջական հղումը։')
  }
 }
 async function cachedCopy(){
@@ -398,10 +415,8 @@ else welcome()
 // Opening a private link from this same tab may change only the fragment.
 if(!local)window.addEventListener('hashchange',()=>{
  const fragment=location.hash
- if(!fragment)return
- history.replaceState(null,'',location.pathname)
- welcome()
- startLive(fragment)
+ welcome('',false)
+ if(fragment)startLive(fragment)
 })
 
 // These two routes only exist on the owner's loopback server.
@@ -414,12 +429,26 @@ async function pair(){
   if(!link.startsWith('https://areg06.github.io/smallstar-reports/#live='))throw Error()
   const setup=activation?`<p>Դրամարկղի համակարգչում բացեք <b>SmallStarLive.exe</b>, մուտքագրեք ակտիվացման կոդը և սեղմեք <b>Install and start</b>։</p>
    <details><summary>Ցույց տալ ակտիվացման կոդը</summary><div id="activation"></div></details>`:''
-  dialog('Միացնել սարքերը',`${setup}
-   <p>Այս Mac-ում սեղմեք <b>«Բացել առցանց»</b>։ Հեռախոսով դիտելու համար տեսախցիկով սկանավորեք անձնական QR կոդը։</p>
-   <img id="qr" src="./connect.png" alt="Անձնական QR կոդ">
-   <p>QR կոդը թույլ է տալիս կարդալ ձեր հաշվետվությունները։ Այն պահեք գաղտնի։</p>
-   <div class="dialog-actions"><button class="btn primary" id="visit">Բացել առցանց ${icon('arrow')}</button></div>`)
+  dialog('Կիսվել հաշվետվություններով',`${setup}
+   <p>Հղումն ունեցող յուրաքանչյուր ոք կարող է դիտել և ներբեռնել բոլոր հաշվետվությունները՝ առանց մուտք գործելու։</p>
+   <div class="dialog-actions"><button class="btn" id="visit">Բացել առցանց ${icon('arrow')}</button>
+   <button class="btn primary" id="copyLink">${icon('share',16)} Պատճենել հղումը</button></div>
+   <p id="copyResult" role="status" hidden></p>
+   <details class="phone-qr"><summary>Բացել հեռախոսով</summary><img id="qr" src="./connect.png" alt="Հաշվետվությունների QR կոդ"></details>`)
   if(activation)$('#activation').textContent=activation
   $('#visit').onclick=()=>window.open(link,'_blank','noopener,noreferrer')
+  $('#copyLink').onclick=async()=>{
+   const label=$('#copyResult')
+   try{
+    await navigator.clipboard.writeText(link)
+    label.textContent='Հղումը պատճենվեց։'
+   }catch{
+    label.textContent='Պատճենեք հղումը։'
+    const field=document.createElement('input')
+    field.type='text';field.value=link;field.readOnly=true
+    label.append(field);label.hidden=false;field.focus();field.select()
+   }
+   label.hidden=false
+  }
  }catch{notify('Նորից բացեք SmallStar Reports-ը։')}
 }

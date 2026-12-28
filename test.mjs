@@ -72,7 +72,8 @@ for (const {id} of list) {
 }
 assert.equal(timeline(all).reduce((s, p) => s + p.a.total, 0), all.current.total)
 console.log(`Passed date, validation, accounting and demo checks for ${list.length} reports.`)
-import {mergeSnapshots} from './live.js'
+import {connection, isConnected, mergeSnapshots, REFRESH_MS} from './live.js'
+import {gzipSync} from 'node:zlib'
 const current = {...sample, products:[['002','E',50,35,2,'kg',0,0,0,2,1,0,44],...sample.products],
  since:day,asOf:day+'T13:00:00Z',sales:[[11,day,'10:00:00',50,1,'01']],lines:[[0,0,1,50,35,50]]}
 const merged=mergeSnapshots(sample,current)
@@ -88,3 +89,114 @@ assert.deepEqual(partial.orders,[[1,day,1,180,120]])
 assert.deepEqual(partial.incoming,[[0,1,3,60,100]])
 assert.equal(sample.incoming[0][1],0)
 assert.equal(report(period(indexData(checkData(partial)),day,day),'orders').rows[0][2],'C')
+
+// Drive the actual sync loop with a virtual clock and an in-memory register.
+async function testLive() {
+  const minute = 60_000
+  assert.equal(REFRESH_MS, 10 * minute)
+  let now = Date.parse(current.asOf)
+  const status = {base: 'history', hot: 'first', baseTime: Date.parse(sample.asOf), hotTime: now, ping: now}
+  assert.equal(isConnected(status, now + 15 * minute - 1), true)
+  assert.equal(isConnected(status, now + 15 * minute), false)
+  assert.equal(isConnected({...status, hot: null}, now), false)
+  assert.equal(isConnected({...status, ping: null}, now), false)
+  assert.equal(isConnected(null, now), false)
+
+  const bytes = new Uint8Array(32).fill(42)
+  const key = await crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt'])
+  const fragment = ['smallstar-report-sync.test.workers.dev', 'a'.repeat(64), Buffer.from(bytes).toString('base64url')].join('~')
+  async function packet(data, id) {
+    const iv = new Uint8Array(12).fill(id)
+    const zipped = gzipSync(JSON.stringify({...data, demo: false}))
+    const sealed = await crypto.subtle.encrypt({name: 'AES-GCM', iv}, key, zipped)
+    return Buffer.concat([iv, Buffer.from(sealed)])
+  }
+  const history = await packet(sample, 1)
+  const update = await packet(tillsOnly, 2)
+  const requests = [], reports = [], statuses = [], progress = []
+  const timers = new Map(), listeners = new Set()
+  const page = {
+    hidden: false,
+    addEventListener(name, fn) { if (name === 'visibilitychange') listeners.add(fn) },
+    removeEventListener(name, fn) { if (name === 'visibilitychange') listeners.delete(fn) }
+  }
+  async function hide(hidden) {
+    page.hidden = hidden
+    for (const notify of listeners) await notify()
+  }
+  async function advance(ms) {
+    now += ms
+    for (const [fn, at] of [...timers]) {
+      if (at <= now) {
+        timers.delete(fn)
+        await fn()
+      }
+    }
+  }
+  const saved = {fetch, setTimeout, clearTimeout}, originalNow = Date.now
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  let client
+  try {
+    Date.now = () => now
+    globalThis.setTimeout = (fn, ms) => { timers.set(fn, now + ms); return fn }
+    globalThis.clearTimeout = fn => timers.delete(fn)
+    globalThis.document = page
+    globalThis.fetch = async url => {
+      const route = new URL(url).pathname
+      requests.push(route)
+      if (route === '/status') return Response.json(status)
+      // The first status read is already stale when history finishes downloading.
+      if (route === '/base') status.hot = 'second'
+      const data = route === '/base' ? history : update
+      const revision = route === '/base' ? status.base : status.hot
+      return new Response(data, {headers: {'Content-Length': String(data.length), 'X-Revision': revision}})
+    }
+    client = connection(fragment, d => reports.push(d), s => statuses.push(s), false, n => progress.push(n))
+    assert.equal(await client.sync(), true)
+    assert.deepEqual(requests, ['/status', '/base', '/hot', '/status', '/hot'])
+    assert.deepEqual(statuses, [status])
+    assert.deepEqual(reports.map(d => d.sales.map(s => s[0])), [[1, 11]])
+    assert.equal(progress.at(-1), 100)
+    assert.deepEqual([...timers.values()], [now + 10 * minute])
+
+    await advance(10 * minute - 1)
+    assert.equal(statuses.length, 1)
+    await advance(1)
+    assert.equal(statuses.length, 2)
+    assert.equal(reports.length, 1) // No repeated render of an unchanged revision.
+    await advance(minute)
+    assert.equal(await client.sync(), true) // A manual refresh ignores the automatic deadline.
+    assert.equal(statuses.length, 3)
+    assert.deepEqual([...timers.values()], [now + 10 * minute])
+
+    await hide(true)
+    assert.equal(timers.size, 0)
+    await advance(6 * minute)
+    await hide(false)
+    assert.equal(statuses.length, 3)
+    assert.deepEqual([...timers.values()], [now + 4 * minute])
+    await advance(4 * minute)
+    assert.equal(statuses.length, 4)
+    await hide(true)
+    await advance(21 * minute)
+    assert.equal(statuses.length, 4)
+    await hide(false) // Resume once after missed intervals, with no backlog.
+    assert.equal(statuses.length, 5)
+    assert.deepEqual(requests.slice(5), Array(4).fill('/status'))
+    assert.deepEqual([...timers.values()], [now + 10 * minute])
+    client.stop()
+    assert.equal(timers.size, 0)
+    assert.equal(listeners.size, 0)
+    await advance(11 * minute)
+    await client.sync()
+    assert.equal(requests.length, 9)
+  } finally {
+    client?.stop()
+    Date.now = originalNow
+    Object.assign(globalThis, saved)
+    if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument)
+    else delete globalThis.document
+  }
+}
+await testLive()
+console.log('Passed ten-minute refresh, visibility, manual sync, heartbeat and revision-change checks.')

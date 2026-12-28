@@ -1,4 +1,5 @@
 const paths = {
+ share:'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.8 1.8M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.8-1.8',
  grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
  chart:'M3 4v16h18M6 14l5-6 4 4 6-8',
  bar:'M5 20v-7m7 7V4m7 16V9',

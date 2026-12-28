@@ -64,51 +64,93 @@ export async function unpack(file){
  if(raw.demo!==false)throw Error('Expected private snapshot')
  return checkData(raw)
 }
-export function connection(fragment,onData,onStatus,loopback=false){
+export const REFRESH_MS=10*60*1000
+export function isConnected(status,now=Date.now()){
+ return !!(status?.hot && status.ping && now-status.ping<15*60*1000)
+}
+export function connection(fragment,onData,onStatus,loopback=false,onProgress=()=>{}){
  if(loopback&&location.hostname!=='127.0.0.1')throw Error('Invalid local endpoint')
- // No key or bearer credential is persisted, and the original fragment is
- // removed from browser history by the caller before the first request.
+ // The share link is a read-only capability. Its fragment stays in the address
+ // bar for reload and sharing. Never put it in a request URL or browser storage.
  const [host,token,encoded,...other]=fragment.split('~')
  if(other.length||!/^smallstar-report-sync\.[a-z0-9-]+\.workers\.dev$/.test(host)||
     !/^[a-f0-9]{64}$/.test(token)||!/^[\w-]{43}$/.test(encoded))throw Error('Invalid connection')
  const raw=Uint8Array.from(atob(encoded.replaceAll('-','+').replaceAll('_','/')+'='),c=>c.charCodeAt(0))
  const key=crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt'])
- let base,baseVersion,hotVersion,working=false,next,stopped=false
+ let base,baseVersion,hotVersion,working=false,next,stopped=false,due=0,active
  async function get(path){
-  const abort=new AbortController(),timeout=setTimeout(()=>abort.abort(),60000)
+  const abort=active=new AbortController()
+  const timeout=setTimeout(()=>abort.abort(),path==='base'?480000:path==='hot'?95000:20000)
   try{
    const url=loopback?'./cloud/'+path:'https://'+host+'/'+path
    const response=await fetch(url,{credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',
     headers:loopback?{'X-SmallStar':'1'}:{Authorization:'Bearer '+token},signal:abort.signal})
    if(!response.ok)throw Error('Unavailable')
    if(path==='status')return await response.json()
-   const packet=new Uint8Array(await response.arrayBuffer())
+   const size=Number(response.headers.get('Content-Length'))
+   let packet
+   if(path==='base'&&response.body&&size>0&&size<=24*1024*1024){
+    const reader=response.body.getReader()
+    packet=new Uint8Array(size)
+    let received=0,percent=-1
+    for(;;){
+     const {done,value}=await reader.read()
+     if(done)break
+     packet.set(value,received);received+=value.length
+     const step=Math.floor(100*received/size)
+     if(step>percent&&!stopped){onProgress(step);percent=step}
+    }
+    if(received!==size)throw Error('Incomplete report')
+   }else packet=new Uint8Array(await response.arrayBuffer())
    const clear=await crypto.subtle.decrypt({name:'AES-GCM',iv:packet.subarray(0,12)},await key,packet.subarray(12))
    return {rev:response.headers.get('X-Revision'),data:await unpack(new Blob([clear]))}
   }finally{clearTimeout(timeout)}
+ }
+ function schedule(){
+  clearTimeout(next)
+  if(stopped||working||document.hidden)return
+  const delay=due-Date.now()
+  if(delay>0)next=setTimeout(schedule,delay)
+  else return sync()
  }
  async function sync(){
   if(working||stopped)return
   clearTimeout(next);working=true
   try{
-   const status=await get('status')
-   if(!status.base)throw Error('Waiting for initial upload')
-   if(baseVersion!==status.base||hotVersion!==status.hot){
-    const main=baseVersion===status.base?{rev:baseVersion,data:base}:await get('base')
-    const patch=status.hot&&status.hotTime>=status.baseTime?await get('hot'):null
-    if(main.rev!==status.base||patch&&patch.rev!==status.hot)throw Error('Retry newer revision')
-    const joined=mergeSnapshots(main.data,patch?.data)
-    if(!stopped){
-     onData(joined)
-     base=main.data;baseVersion=status.base;hotVersion=status.hot
+   // A sale may arrive during a large history download. Keep that verified
+   // history in memory and retry only the changing part of the report.
+   for(let attempt=0;attempt<2&&!stopped;attempt++){
+    const status=await get('status')
+    if(stopped)return
+    if(!status.base)throw Error('Waiting for initial upload')
+    if(baseVersion!==status.base||hotVersion!==status.hot){
+     if(baseVersion!==status.base){
+      const main=await get('base')
+      if(stopped)return
+      if(main.rev!==status.base)continue
+      base=main.data;baseVersion=main.rev;hotVersion=undefined
+     }
+     const patch=status.hot&&status.hotTime>=status.baseTime?await get('hot'):null
+     if(stopped)return
+     if(patch&&patch.rev!==status.hot)continue
+     onData(mergeSnapshots(base,patch?.data))
+     hotVersion=status.hot
     }
+    if(!stopped)onStatus(status)
+    return true
    }
-   if(!stopped)onStatus(status)
-  }catch{if(!stopped)onStatus(null)}
-  finally{working=false;if(!stopped)next=setTimeout(sync,document.hidden?120000:25000)}
+   throw Error('Changed during download')
+  }catch{if(!stopped)onStatus(null);return false}
+  finally{
+   working=false;active=null
+   due=Date.now()+REFRESH_MS
+   schedule()
+  }
  }
- function wake(){if(!document.hidden)sync()}
- document.addEventListener('visibilitychange',wake)
- function stop(){stopped=true;clearTimeout(next);document.removeEventListener('visibilitychange',wake);base=null}
+ document.addEventListener('visibilitychange',schedule)
+ function stop(){
+  stopped=true;active?.abort();clearTimeout(next)
+  document.removeEventListener('visibilitychange',schedule);base=null
+ }
  return {sync,stop}
 }
