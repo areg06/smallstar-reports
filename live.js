@@ -70,13 +70,31 @@ export function isConnected(status,now=Date.now()){
 }
 export function connection(fragment,onData,onStatus,loopback=false,onProgress=()=>{}){
  if(loopback&&location.hostname!=='127.0.0.1')throw Error('Invalid local endpoint')
- // The share link is a read-only capability. Its fragment stays in the address
- // bar for reload and sharing. Never put it in a request URL or browser storage.
- const [host,token,encoded,...other]=fragment.split('~')
+ // The ordinary shared URL contains an independent, revocable invitation.
+ // The owner's read credential never enters a recipient's browser.
+ const shared=fragment.startsWith('r=')
+ const [host,bearer,encoded,...other]=shared
+  ?['smallstar-report-sync.areg06-services.workers.dev','',fragment.slice(2)]
+  :fragment.split('~')
  if(other.length||!/^smallstar-report-sync\.[a-z0-9-]+\.workers\.dev$/.test(host)||
-    !/^[a-f0-9]{64}$/.test(token)||!/^[\w-]{43}$/.test(encoded))throw Error('Invalid connection')
- const raw=Uint8Array.from(atob(encoded.replaceAll('-','+').replaceAll('_','/')+'='),c=>c.charCodeAt(0))
- const key=crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt'])
+    (shared?loopback:!/^[a-f0-9]{64}$/.test(bearer))||!/^[\w-]{43}$/.test(encoded))throw Error('Invalid connection')
+ const decode=s=>Uint8Array.from(atob(s.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0))
+ const raw=decode(encoded)
+ const importKey=bytes=>crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['decrypt'])
+ let token=bearer,key=shared?null:importKey(raw)
+ async function unlock(){
+  const hash=await crypto.subtle.digest('SHA-256',raw)
+  if(stopped)return
+  token=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')
+  const wrapped=await get('share')
+  if(!/^[\w-]{80}$/.test(wrapped))throw Error('Invalid invitation')
+  const packet=decode(wrapped)
+  const clear=await crypto.subtle.decrypt({
+   name:'AES-GCM',iv:packet.subarray(0,12),additionalData:new TextEncoder().encode('SmallStar reports v1')
+  },await importKey(raw),packet.subarray(12))
+  key=importKey(clear)
+  await key
+ }
  let base,baseVersion,hotVersion,working=false,next,stopped=false,due=0,active
  async function get(path){
   const abort=active=new AbortController()
@@ -87,6 +105,7 @@ export function connection(fragment,onData,onStatus,loopback=false,onProgress=()
     headers:loopback?{'X-SmallStar':'1'}:{Authorization:'Bearer '+token},signal:abort.signal})
    if(!response.ok)throw Error('Unavailable')
    if(path==='status')return await response.json()
+   if(path==='share')return await response.text()
    const size=Number(response.headers.get('Content-Length'))
    let packet
    if(path==='base'&&response.body&&size>0&&size<=24*1024*1024){
@@ -117,6 +136,7 @@ export function connection(fragment,onData,onStatus,loopback=false,onProgress=()
   if(working||stopped)return
   clearTimeout(next);working=true
   try{
+   if(shared&&!key)await unlock()
    // A sale may arrive during a large history download. Keep that verified
    // history in memory and retry only the changing part of the report.
    for(let attempt=0;attempt<2&&!stopped;attempt++){

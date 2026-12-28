@@ -1,6 +1,6 @@
 # SmallStar Reports
 
-A responsive Armenian dashboard for sales, receipts, stock, purchasing and cash movements. A complete shared link opens the reports immediately. The bare public address contains no shop data. Run a static HTTP server in this directory to preview it. Run `node test.mjs` to check dates, joins and totals.
+A responsive Armenian dashboard for sales, receipts, stock, purchasing and cash movements. One share link opens the latest online reports on a fresh browser. No account, file selection or QR scan is required. The bare public address contains no shop data. Run a static HTTP server in this directory to preview it. Run `node test.mjs` to check dates, joins and totals.
 
 ## Connect
 
@@ -24,6 +24,6 @@ The source check lists empty or unavailable records. Native print forms, hardwar
 
 ## Privacy
 
-Only viewer code, local fonts and synthetic examples belong in this repository. Never commit shop data, access links, QR codes, activation files or keys. No external analytics or third-party scripts are loaded. Anyone with the full link can view and export all the reports. Share it only with intended readers. The fragment stays in the address for copying and reloading, so browser history and bookmarks can retain it. The viewer sends no fragment to the static host and stores no keys in local or session storage. On the desktop shortcut only, the browser uses IndexedDB to remember the encrypted read link and a non-exportable key. Anyone using this browser profile can reopen the reports. An authenticated service serves encrypted updates. The link cannot upload changes.
+Only viewer code, local fonts and synthetic examples belong in this repository. Never commit shop data, access links, QR codes, activation files or keys. No external analytics or third-party scripts are loaded. Anyone with the full link can view and export all the reports. This link uses a separate read-only grant that can be revoked without changing the register or owner connection. Share it only with intended readers. The fragment stays in the address for copying and reloading, so browser history and bookmarks can retain it. The viewer sends no fragment to the static host and stores no keys in local or session storage. On the desktop shortcut only, the browser uses IndexedDB to remember the encrypted read link and a non-exportable key. Anyone using this browser profile can reopen the reports. An authenticated service serves encrypted updates. The link cannot upload changes.
 
 Noto Sans Armenian is distributed under the SIL Open Font License. See FONT-LICENSE.txt.

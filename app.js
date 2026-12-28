@@ -1,4 +1,4 @@
-import {connection,unpack,isConnected} from './live.js'
+import {connection,unpack,isConnected} from './live.js?view=1'
 import {icon} from './icons.js'
 import {checkData,indexData,period,report,days,add,list,ymd,avg,supplier} from './reports.js'
 import {cards,charts,drawDonut,plot,esc,num,money,date,show} from './chart.js'
@@ -391,8 +391,9 @@ function startLive(fragment,remember=false){
  $('#output').innerHTML='<div class="panel blank">Հաշվետվությունները բեռնվում են…</div>'
  $('#download').disabled=$('#print').disabled=true
  try{
-  if(!fragment.startsWith('#live='))throw Error()
-  online=connection(fragment.slice(6),live=>{
+  const shared=fragment.startsWith('#r=')
+  if(!shared&&!fragment.startsWith('#live='))throw Error()
+  online=connection(fragment.slice(shared?1:6),live=>{
    install(live)
    if(remember){
     remember=false
@@ -459,7 +460,7 @@ function deviceAccess(action,fragment){
    if(action==='load'&&row){
     const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:row.iv},row.key,row.packet)
     const link=new TextDecoder().decode(plain)
-    if(link.startsWith('#live='))return link
+    if(link.startsWith('#live=')||link.startsWith('#r='))return link
    }
   }finally{db.close()}
  })
@@ -469,7 +470,7 @@ function deviceAccess(action,fragment){
 async function openShared(){
  const ticket=++visit
  let fragment=location.hash
- const provision=location.search==='?desktop=1'&&fragment.startsWith('#live=')
+ const provision=location.search==='?desktop=1'&&(fragment.startsWith('#live=')||fragment.startsWith('#r='))
  ownerView=false
  if(!fragment){
   fragment=await deviceAccess('load').catch(()=>null)
@@ -495,8 +496,8 @@ async function pair(){
  try{
   const response=await fetch('./connect.json',{mode:'same-origin',cache:'no-store',redirect:'error'})
   if(!response.ok)throw Error()
-  const {link,activation}=await response.json()
-  if(!link.startsWith('https://areg06.github.io/smallstar-reports/#live='))throw Error()
+  const {view:link,activation}=await response.json()
+  if(!/^https:\/\/areg06\.github\.io\/smallstar-reports\/#r=[\w-]{43}$/.test(link))throw Error()
   const setup=activation?`<p>Դրամարկղի համակարգչում բացեք <b>SmallStarLive.exe</b>, մուտքագրեք ակտիվացման կոդը և սեղմեք <b>Install and start</b>։</p>
    <details><summary>Ցույց տալ ակտիվացման կոդը</summary><div id="activation"></div></details>`:''
   dialog('Կիսվել հաշվետվություններով',`${setup}

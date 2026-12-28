@@ -190,6 +190,45 @@ async function testLive() {
     await advance(11 * minute)
     await client.sync()
     assert.equal(requests.length, 9)
+
+    // A fresh browser gets a separate read-only grant. The report key, raw
+    // invitation and owner credential never appear in the request URL.
+    const invite = crypto.getRandomValues(new Uint8Array(32))
+    const access = 'r='+Buffer.from(invite).toString('base64url')
+    const viewer = Buffer.from(await crypto.subtle.digest('SHA-256', invite)).toString('hex')
+    const wrap = await crypto.subtle.importKey('raw', invite, 'AES-GCM', false, ['encrypt'])
+    const iv = crypto.getRandomValues(new Uint8Array(12))
+    const envelope = await crypto.subtle.encrypt({
+      name: 'AES-GCM', iv, additionalData: new TextEncoder().encode('SmallStar reports v1')
+    }, wrap, bytes)
+    const wrapped = Buffer.concat([iv, Buffer.from(envelope)]).toString('base64url')
+    const server = globalThis.fetch, calls = []
+    let enabled = true
+    globalThis.fetch = async (url, options) => {
+      const path = new URL(url).pathname
+      assert.equal(options.headers.Authorization, 'Bearer ' + viewer)
+      assert.equal(new URL(url).search + new URL(url).hash, '')
+      assert.equal(options.credentials, 'omit')
+      assert.equal(options.referrerPolicy, 'no-referrer')
+      calls.push(path)
+      if (!enabled) return new Response(null, {status:401})
+      if (path === '/share') return new Response(wrapped)
+      return server(url)
+    }
+    const results = []
+    client = connection(access, d => results.push(d), s => statuses.push(s))
+    assert.equal(await client.sync(), true)
+    assert.deepEqual(calls, ['/share', '/status', '/base', '/hot'])
+    assert.deepEqual(results[0].sales, reports[0].sales)
+    enabled = false
+    assert.equal(await client.sync(), false)
+    assert.equal(statuses.at(-1), null)
+    client.stop()
+    client = connection(access, d => results.push(d), s => statuses.push(s))
+    assert.equal(await client.sync(), false)
+    assert.equal(calls.at(-1), '/share')
+    assert.equal(results.length, 1)
+    assert.throws(() => connection('r=invalid', () => {}, () => {}))
   } finally {
     client?.stop()
     Date.now = originalNow
