@@ -6,7 +6,7 @@ import {cards,charts,drawDonut,plot,esc,num,money,date,show} from './chart.js'
 const $=s=>document.querySelector(s)
 const local=location.hostname==='127.0.0.1'&&location.hash==='#snapshot'
 let online,health,visit=0
-let linkFragment=local?'':location.hash
+let ownerView=false
 
 let ix,ctx,view=list[0],data,visible=[],page=0,sort=-1,dir=1,query='',pending=false,timer,blob
 const size=35
@@ -45,6 +45,11 @@ function screen(welcome){
  $('#welcome').hidden=!welcome
  $('#dashboard').hidden=$('#side').hidden=welcome
 }
+function closeReport(){
+ if(online&&!local)deviceAccess('forget').catch(()=>notify('Չհաջողվեց ջնջել այս դիտարկիչի կապը։'))
+ ownerView=false
+ welcome()
+}
 function welcome(message='',clear=true){
  if(clear&&!local&&location.hash)history.replaceState(null,'',location.pathname)
  visit++
@@ -77,13 +82,14 @@ async function example(){
 }
 function sourceInfo(){
  if(online)return liveInfo()
- dialog('Տվյալների աղբյուր',`<p>${ix.d.demo?'Փորձնական տվյալները հորինված են։':local?'Բացված է վաճառքի ծրագրի տեղային պատճենը։ «Թարմացնել» կոճակը նոր պատճեն է կարդում խանութի ցանցից։':'Բացված է այս սարքից ընտրված պատճենը։'}<br>${stamp()} · ${num(ix.d.sales.length)} կտրոն</p>
+ dialog('Տվյալների աղբյուր',`<p>${ix.d.demo?'Փորձնական տվյալները հորինված են։':local?'Բացված է վաճառքի ծրագրի տեղային պատճենը։ Սեղմեք «Թարմացնել»՝ առցանց տվյալներին վերադառնալու համար։':'Բացված է այս սարքից ընտրված պատճենը։'}<br>${stamp()} · ${num(ix.d.sales.length)} կտրոն</p>
  <p>Հաշվետվությունները մշակվում են այս ներդիրում։ Ֆայլը GitHub չի ուղարկվում։ Պատճենը գաղտնագրված չէ։ Պահեք այն ապահով տեղում։</p>
  <p>${local?'Այլ սարքում դիտելու համար պահեք պատճենը և բացեք այն SmallStar Reports կայքում։':'Ընտրեք SmallStar Reports ծրագրից պահված .ssrep ֆայլը։ Ներդիրը վերաբացելիս կրկին ընտրեք ֆայլը։'}</p>
  <div class="dialog-actions"><button class="btn" data-go="sources">Տվյալների ստուգում</button>
- ${local?'<button class="btn primary" id="savepack">Պահել պատճենը</button>':'<button class="btn primary" id="pick">Բացել ֆայլը</button>'}${!local?'<button class="btn" id="forget">Փակել տվյալները</button>':''}</div>`)
+ ${local?'<button class="btn" id="readShop">Կարդալ խանութի ցանցից</button><button class="btn primary" id="savepack">Պահել պատճենը</button>':'<button class="btn primary" id="pick">Բացել ֆայլը</button>'}${!local?'<button class="btn" id="forget">Փակել տվյալները</button>':''}</div>`)
  if($('#pick'))$('#pick').onclick=()=>{$('#modal').close();$('#file').click()}
  if($('#forget'))$('#forget').onclick=()=>welcome()
+ if($('#readShop'))$('#readShop').onclick=()=>{$('#modal').close();openFile(null,true)}
  if($('#savepack'))$('#savepack').onclick=()=>download(blob,'SmallStar-'+ix.last+'.ssrep')
 }
 function choose(start,end){
@@ -297,7 +303,7 @@ for(const el of document.querySelectorAll('[data-icon]'))el.innerHTML=icon(el.da
 $('#shut').innerHTML=icon('close')
 $('#welcome-file').onclick=()=>$('#file').click()
 $('#try-demo').onclick=example
-$('#exit').onclick=()=>welcome()
+$('#exit').onclick=closeReport
 $('#menu').onclick=()=>toggle(true)
 $('#shut').onclick=$('#shade').onclick=()=>toggle(false)
 $('#find').oninput=nav
@@ -305,7 +311,7 @@ $('#find').onkeydown=e=>{if(e.key==='Enter')$('#links button')?.click()}
 $('#status').onclick=()=>ix&&sourceInfo()
 $('#open').onclick=()=>$('#file').click()
 $('#refresh').onclick=async()=>{
- if(!online)return openFile(null,true)
+ if(!online)return local?startLocal():openFile(null,true)
  const client=online,previous=ix
  const btn=$('#refresh')
  btn.disabled=true
@@ -357,10 +363,10 @@ function liveInfo(){
  <p>Հղումն ունեցող յուրաքանչյուր ոք կարող է դիտել և ներբեռնել հաշվետվությունները։</p>
  <div class="dialog-actions"><button class="btn" data-go="sources">Տվյալների ստուգում</button><button class="btn" id="leave">Անջատել</button></div>`)
  if(local)$('#leave').textContent='Բացել տեղային պատճենը'
- $('#leave').onclick=()=>local?cachedCopy():welcome()
+ if(ownerView)$('#leave').textContent='Մոռանալ այս սարքը'
+ $('#leave').onclick=()=>local?cachedCopy():closeReport()
 }
 function heartbeat(status){
- if(!status&&local&&!ix){cachedCopy();return}
  health=status
  // A preloaded historical snapshot alone cannot establish a live connection.
  const connected=isConnected(status)
@@ -369,12 +375,14 @@ function heartbeat(status){
  $('#status').innerHTML='<i></i>'+label
  $('#refresh').disabled=false
  if(!ix){
-  $('#output').innerHTML='<div class="panel blank">Հաշվետվությունը հասանելի չէ։ Ստուգեք կապը և կրկին փորձեք։</div>'
+  $('#output').innerHTML='<div class="panel blank">Կապը չհաջողվեց։ Ստուգեք ինտերնետը և սեղմեք «Թարմացնել»։'+
+    (local?'<p><button class="btn" id="offlineCopy">Բացել պահված տեղային պատճենը</button></p>':'')+'</div>'
+  if(local)$('#offlineCopy').onclick=cachedCopy
  }else{
   freshness()
  }
 }
-function startLive(fragment){
+function startLive(fragment,remember=false){
  screen(false)
  $('#exit').hidden=local
  $('#open').hidden=true;$('#refresh').hidden=false;$('#refresh').disabled=true
@@ -384,14 +392,20 @@ function startLive(fragment){
  $('#download').disabled=$('#print').disabled=true
  try{
   if(!fragment.startsWith('#live='))throw Error()
-  online=connection(fragment.slice(6),live=>install(live),heartbeat,local,percent=>{
+  online=connection(fragment.slice(6),live=>{
+   install(live)
+   if(remember){
+    remember=false
+    deviceAccess('save',fragment).catch(()=>notify('Հղումը բաց է։ Այս դիտարկիչում այն պահել չհաջողվեց։'))
+   }
+  },heartbeat,local,percent=>{
    if(ix)return
    const box=$('#output .blank')
    if(box)box.textContent=percent<100?'Բեռնվում է պատմությունը՝ '+percent+'%':'Հաշվետվությունները պատրաստվում են…'
   })
   online.sync()
  }catch{
-  if(local){cachedCopy();return}
+  if(local){heartbeat(null);return}
   welcome('Հղումն անվավեր է։ Բացեք հաշվետվությունների ամբողջական հղումը։')
  }
 }
@@ -401,23 +415,79 @@ async function cachedCopy(){
 }
 async function startLocal(){
  screen(false);$('#open').hidden=true
+ $('#refresh').disabled=true
+ if(ix){
+  $('#modal').close()
+  ix=ctx=data=blob=undefined;visible=[];view=list[0]
+  for(const id of ['output','fresh','footnote','period','links','source'])$('#'+id).replaceChildren()
+ }
  try{
   const r=await fetch('./connect.json',{mode:'same-origin',cache:'no-store',redirect:'error'})
   if(!r.ok)throw Error()
   const config=await r.json()
   if(!config.link.startsWith('https://areg06.github.io/smallstar-reports/#live='))throw Error()
   startLive(new URL(config.link).hash)
- }catch{cachedCopy()}
+ }catch{heartbeat(null)}
+}
+// Only the desktop shortcut opts this browser into automatic reopening.
+// Shared links open independently. Neither report rows nor a clear link are stored.
+let deviceQueue=Promise.resolve()
+function deviceAccess(action,fragment){
+ const result=deviceQueue.then(async()=>{
+  if(location.hostname!=='areg06.github.io')return
+  const db=await new Promise((resolve,reject)=>{
+   const req=indexedDB.open('smallstar-reports-device',1)
+   req.onupgradeneeded=()=>req.result.createObjectStore('access')
+   req.onsuccess=()=>resolve(req.result)
+   req.onerror=req.onblocked=()=>reject(Error('Device storage unavailable'))
+  })
+  try{
+   let value
+   if(action==='save'){
+    const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt'])
+    const iv=crypto.getRandomValues(new Uint8Array(12))
+    const packet=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(fragment))
+    value={key,iv,packet}
+   }
+   const row=await new Promise((resolve,reject)=>{
+    const tx=db.transaction('access',action==='load'?'readonly':'readwrite')
+    const store=tx.objectStore('access')
+    const req=action==='save'?store.put(value,'reports'):action==='forget'?store.delete('reports'):store.get('reports')
+    tx.oncomplete=()=>resolve(req.result)
+    tx.onabort=tx.onerror=()=>reject(Error('Device storage unavailable'))
+   })
+   if(action==='load'&&row){
+    const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:row.iv},row.key,row.packet)
+    const link=new TextDecoder().decode(plain)
+    if(link.startsWith('#live='))return link
+   }
+  }finally{db.close()}
+ })
+ deviceQueue=result.catch(()=>{})
+ return result
+}
+async function openShared(){
+ const ticket=++visit
+ let fragment=location.hash
+ const provision=location.search==='?desktop=1'&&fragment.startsWith('#live=')
+ ownerView=false
+ if(!fragment){
+  fragment=await deviceAccess('load').catch(()=>null)
+  if(visit!==ticket||location.hash)return
+  if(!fragment){welcome();return}
+  ownerView=true
+ }else if(provision)ownerView=true
+ if(ownerView)history.replaceState(null,'',location.pathname+fragment)
+ startLive(fragment,provision)
 }
 if(local)startLocal()
-else if(linkFragment){startLive(linkFragment);linkFragment=''}
-else welcome()
-// Opening a private link from this same tab may change only the fragment.
-if(!local)window.addEventListener('hashchange',()=>{
- const fragment=location.hash
- welcome('',false)
- if(fragment)startLive(fragment)
-})
+else{
+ openShared()
+ window.addEventListener('hashchange',()=>{
+  welcome('',false)
+  openShared()
+ })
+}
 
 // These two routes only exist on the owner's loopback server.
 async function pair(){
